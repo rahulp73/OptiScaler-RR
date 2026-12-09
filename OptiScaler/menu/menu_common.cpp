@@ -19,6 +19,7 @@
 
 #include <framegen/nvngx/Nvngx_FG.h>
 #include <upscalers/nvngx/Nvngx_RR.h>
+#include <upscalers/ffx/FsrRayRegenerationDebug.h>
 #include <framegen/reprojection/Reprojection_Dx12.h>
 #include <framegen/flipmeter/FlipMeterFG_Dx12.h>
 #include <framegen/flipmeter/FlipMeterFG_Vk.h>
@@ -1445,6 +1446,43 @@ static void RenderRRUpscalerCombo(API api, IFeature* feature, const char* label 
 }
 
 static ImVec4 StatusWarn();
+
+// FSR Ray Regeneration can show a step of its input conversion or of its denoiser in place of the image
+static void RenderFsrRayRegenerationDebugCombo(float menuResScale)
+{
+    using namespace FsrRayRegenerationDebug;
+
+    auto config = Config::Instance();
+    const auto& shown = Get(config->FsrRRDebugView.value_or_default());
+    const int shownIndex = static_cast<int>(&shown - kViews);
+
+    ImGui::SetNextItemWidth(260.0f * menuResScale);
+    if (ImGui::BeginCombo("FSR-RR Debug View", shown.name))
+    {
+        for (int i = 0; i < static_cast<int>(kViewCount); i++)
+        {
+            if (i > 0 && kViews[i].stage != kViews[i - 1].stage)
+                ImGui::Separator();
+
+            // Not saved, a view left on in the ini would be easy to forget
+            if (ImGui::Selectable(kViews[i].name, i == shownIndex))
+                config->FsrRRDebugView.set_volatile_value(i);
+        }
+
+        ImGui::EndCombo();
+    }
+
+    if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("Shows a step of FSR Ray Regeneration in place of the image.\n"
+                          "The views from Converted to Floor color show the input conversion and skip the denoiser.\n"
+                          "The Denoised ones run it. The image still goes through the FSR upscaler.\n"
+                          "Not saved, FsrRRDebugView in the ini sets one at start.");
+    }
+
+    if (shown.stage != Stage::None)
+        ImGui::TextDisabled("A debug view is on, set it back to Off to play.");
+}
 
 // Ray reconstruction's upscaler before the game starts it. Without a DLSSD the game checks at start whether it's
 // offered, so changing that needs a restart
@@ -3896,6 +3934,9 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
             "DLSSD is on in the game, but this upscaler can't denoise.\nImage may look grainy or noisy.");
         ImGui::PopStyleColor();
     }
+
+    if (currentFeature->GetUpscalerType() == Upscaler::FSRR)
+        RenderFsrRayRegenerationDebugCombo(menuResScale);
 
     // Ray reconstruction's upscaler can be picked before the game starts it, shown for games that look for it
     if (!rayReconstruction && state.rrRequested && (state.api == DX12 || state.api == Vulkan) &&

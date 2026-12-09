@@ -9,6 +9,7 @@
 
 #include "dx12/ffx_api_dx12.h"
 #include "FSRDenoiserApi.h"
+#include <upscalers/ffx/FsrRayRegenerationDebug.h>
 
 #include <d3d12.h>
 #include <stdexcept>
@@ -19,6 +20,42 @@
 using Microsoft::WRL::ComPtr;
 using namespace DirectX;
 using namespace FSRD;
+
+// The debug views hand these flags to the shaders, they have to stay the ones of the flags in the header
+namespace
+{
+using Conv = FSRDPreprocessor_Dx12::ConvFlags;
+using Comp = FSRDPreprocessor_Dx12::CompFlags;
+using FsrRayRegenerationDebug::detail::kDebug;
+using FsrRayRegenerationDebug::detail::Mode;
+
+constexpr uint32_t Bits(auto flag) { return static_cast<uint32_t>(flag); }
+
+static_assert(Bits(Conv::DebugOutRadiance) == kDebug);
+static_assert(Bits(Conv::DebugInSpecHitDist) == Mode(1));
+static_assert(Bits(Conv::DebugInMotion) == Mode(2));
+static_assert(Bits(Conv::DebugInNormals) == Mode(3));
+static_assert(Bits(Conv::DebugInRoughness) == Mode(4));
+static_assert(Bits(Conv::DebugInDiffAlbedo) == Mode(5));
+static_assert(Bits(Conv::DebugInSpecAlbedo) == Mode(6));
+static_assert(Bits(Conv::DebugOutLinearDepth) == Mode(8));
+static_assert(Bits(Conv::DebugOutMotion) == Mode(9));
+static_assert(Bits(Conv::DebugOutNormals) == Mode(10));
+static_assert(Bits(Conv::DebugOutSpecAlbedo) == Mode(11));
+static_assert(Bits(Conv::DebugOutDiffAlbedo) == Mode(12));
+static_assert(Bits(Conv::DebugOutDepthDelta) == Mode(13));
+static_assert(Bits(Conv::DebugNormDepth) == Mode(14));
+static_assert(Bits(Conv::DebugAlbedoError) == Mode(15));
+static_assert(Bits(Conv::DebugFloorVariance) == Mode(16));
+static_assert(Bits(Conv::DebugFloorColor) == Mode(17));
+static_assert((Mode(17) & ~Bits(Conv::DebugModeMask)) == 0);
+
+static_assert(Bits(Comp::DebugCorrelation) == Mode(1));
+static_assert(Bits(Comp::DebugSkipSignal) == Mode(2));
+static_assert(Bits(Comp::DebugDenoiserOutput) == Mode(3));
+static_assert(Bits(Comp::DebugSignal1) == Mode(4));
+static_assert(Bits(Comp::DebugSignal2) == Mode(5));
+} // namespace
 
 constexpr UINT kBackBufferCount = 3;
 
@@ -374,13 +411,15 @@ struct FSRDPreprocessor_Dx12::Impl
         Composition::Input inputs = {};
         Composition::Constants constants = { .DstTexSize = desc.DstTexSize,
                                              .CorrelationBias = desc.CorrelationBias,
-                                             .Flags = UINT(CompFlags::Mode2Signal) };
+                                             .Flags = UINT(CompFlags::Mode2Signal) | desc.Flags };
 
         // Transition denoiser output buffers to SRV for composition
         std::array<ID3D12Resource*, 2> buffers = { m_outputBuffer1.Get(), m_outputBuffer2.Get() };
         AddBarriers(cmdList, buffers, kUavState, kSrvState);
 
-        inputs.Resources = { .InDenoisedSignal1 = m_outputBuffer1.Get(),
+        // With the denoiser skipped there is no denoised signal, the conversion's first one is blitted instead
+        const bool showConversion = (desc.Flags & UINT(CompFlags::RawSourceBlit)) != 0;
+        inputs.Resources = { .InDenoisedSignal1 = showConversion ? m_out.SpecRadiance.Get() : m_outputBuffer1.Get(),
                              .InAlbedo1 = m_out.SpecAlbedo.Get(),
                              .InDenoisedSignal2 = m_outputBuffer2.Get(),
                              .InAlbedo2 = m_out.DiffAlbedo.Get(),

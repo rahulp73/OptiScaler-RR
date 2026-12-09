@@ -3,6 +3,7 @@
 
 #include <proxies/FfxApi_Proxy.h>
 #include <shaders/fsrd_preprocess/FSRDenoiserApi.h>
+#include <upscalers/ffx/FsrRayRegenerationDebug.h>
 
 #include <algorithm>
 #include <cmath>
@@ -201,38 +202,47 @@ FsrRayRegenerationDx12::Status FsrRayRegenerationDx12::Denoise(ID3D12GraphicsCom
     if (packedRoughness != 0 || inputs.InRoughness == nullptr)
         conversion.Flags |= static_cast<uint32_t>(FSRDPreprocessor_Dx12::ConvFlags::IsRoughnessPacked);
 
+    // A debug view of the conversion is shown in place of the image, the denoiser has nothing to do then
+    const auto& debugView = FsrRayRegenerationDebug::Get(cfg.FsrRRDebugView.value_or_default());
+    const bool debugConversion = debugView.stage == FsrRayRegenerationDebug::Stage::Conversion;
+    if (debugConversion)
+        conversion.Flags |= debugView.flag;
+
     // From here on commands are recorded, so a failure can't be skipped over
     if (!_converter->DispatchConversion(commandList, conversion))
         return Fail("the input conversion failed");
 
-    FsrDenoiserApi::Signal diffuse {};
-    FsrDenoiserApi::Signal specular {};
-    FsrDenoiserApi::Dispatch denoise {};
-    _converter->GetSignals(diffuse, specular, denoise);
-    denoise.commandList = commandList;
-    denoise.motionVectorScale[0] = upscale.motionVectorScale.x / width;
-    denoise.motionVectorScale[1] = upscale.motionVectorScale.y / height;
-    denoise.motionVectorScale[2] = 1.0f;
-    denoise.jitterOffsets = upscale.jitterOffset;
-    if (!reset)
+    if (!debugConversion)
     {
-        denoise.cameraPositionDelta[0] = _previousCamera.x - camera.x;
-        denoise.cameraPositionDelta[1] = _previousCamera.y - camera.y;
-        denoise.cameraPositionDelta[2] = _previousCamera.z - camera.z;
-    }
-    std::memcpy(denoise.view, &view, sizeof(denoise.view));
-    std::memcpy(denoise.projection, &projection, sizeof(denoise.projection));
-    denoise.linearDepthBounds[0] = conversion.NearPlane;
-    denoise.linearDepthBounds[1] = conversion.FarPlane;
-    denoise.renderSize = upscale.renderSize;
-    denoise.frameIndex = _frameIndex;
-    denoise.flags = FsrDenoiserApi::NonEncodedAlbedo | (reset ? FsrDenoiserApi::ResetHistory : 0u);
+        FsrDenoiserApi::Signal diffuse {};
+        FsrDenoiserApi::Signal specular {};
+        FsrDenoiserApi::Dispatch denoise {};
+        _converter->GetSignals(diffuse, specular, denoise);
+        denoise.commandList = commandList;
+        denoise.motionVectorScale[0] = upscale.motionVectorScale.x / width;
+        denoise.motionVectorScale[1] = upscale.motionVectorScale.y / height;
+        denoise.motionVectorScale[2] = 1.0f;
+        denoise.jitterOffsets = upscale.jitterOffset;
+        if (!reset)
+        {
+            denoise.cameraPositionDelta[0] = _previousCamera.x - camera.x;
+            denoise.cameraPositionDelta[1] = _previousCamera.y - camera.y;
+            denoise.cameraPositionDelta[2] = _previousCamera.z - camera.z;
+        }
+        std::memcpy(denoise.view, &view, sizeof(denoise.view));
+        std::memcpy(denoise.projection, &projection, sizeof(denoise.projection));
+        denoise.linearDepthBounds[0] = conversion.NearPlane;
+        denoise.linearDepthBounds[1] = conversion.FarPlane;
+        denoise.renderSize = upscale.renderSize;
+        denoise.frameIndex = _frameIndex;
+        denoise.flags = FsrDenoiserApi::NonEncodedAlbedo | (reset ? FsrDenoiserApi::ResetHistory : 0u);
 
-    const auto result = FfxApiProxy::D3D12_Dispatch(&_context, &denoise.header);
-    if (result != FFX_API_RETURN_OK)
-    {
-        LOG_WARN("FSR Ray Regeneration dispatch failed: {}", FfxApiProxy::ReturnCodeToString(result));
-        return Status::Failed;
+        const auto result = FfxApiProxy::D3D12_Dispatch(&_context, &denoise.header);
+        if (result != FFX_API_RETURN_OK)
+        {
+            LOG_WARN("FSR Ray Regeneration dispatch failed: {}", FfxApiProxy::ReturnCodeToString(result));
+            return Status::Failed;
+        }
     }
 
     FSRDPreprocessor_Dx12::CompositionDesc composition {};
@@ -242,6 +252,11 @@ FsrRayRegenerationDx12::Status FsrRayRegenerationDx12::Denoise(ID3D12GraphicsCom
     // DLSS-RR's ColorBeforeParticles is the scene color before particles, not a premultiplied particle layer. The
     // composition shader would replace the denoised image with it, so it stays unset until particles are handled
     composition.InColorBeforeParticles = nullptr;
+    if (debugConversion)
+        composition.Flags = static_cast<uint32_t>(FSRDPreprocessor_Dx12::CompFlags::RawSourceBlit);
+    else if (debugView.stage == FsrRayRegenerationDebug::Stage::Composition)
+        composition.Flags = debugView.flag;
+
     if (!_converter->DispatchComposition(commandList, composition))
         return Fail("the output composition failed");
 
@@ -249,7 +264,7 @@ FsrRayRegenerationDx12::Status FsrRayRegenerationDx12::Denoise(ID3D12GraphicsCom
     _previousCamera = camera;
     ++_frameIndex;
     _skippedFrames = 0;
-    _resetHistory = false;
+    _resetHistory = debugConversion; // The denoiser missed this frame
     output = _converter->GetCompositionOutput();
     return Status::Denoised;
 }

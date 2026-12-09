@@ -959,6 +959,9 @@
     <ClInclude Include="upscalers\ffx\FsrRayRegeneration_Dx12.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="upscalers\ffx\FsrRayRegenerationDebug.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="shaders\fsrd_preprocess\FSRDenoiserApi.h">
       <Filter>Header Files</Filter>
     </ClInclude>

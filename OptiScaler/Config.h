@@ -571,6 +571,9 @@ class Config
     CustomOptional<Upscaler, NoDefault> RRRegularUpscaler;
     // Regular upscalers can be picked for ray reconstruction, which is then offered to the game without a DLSSD
     CustomOptional<bool> RRAllowRegularUpscalers { false };
+    // FSR Ray Regeneration debug view, an index of FsrRayRegenerationDebug::kViews, 0 is off. FsrRRDebugView in the ini,
+    // the one picked in the menu isn't saved
+    CustomOptional<int> FsrRRDebugView { 0 };
 
     // UpscalerIndex of [FSR] for the regular FFX upscaler, of [<name>] for a custom one
     CustomOptional<int>& FfxUpscalerIndexFor(const std::string& custom)

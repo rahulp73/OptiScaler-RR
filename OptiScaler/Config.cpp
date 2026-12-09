@@ -90,6 +90,7 @@ bool Config::Reload(std::filesystem::path iniPath)
             }
 
             RRAllowRegularUpscalers.set_from_config(readBool("Upscalers", "RRAllowRegularUpscalers"));
+            FsrRRDebugView.set_from_config(readInt("Upscalers", "FsrRRDebugView"));
         }
 
         // Frame Generation
@@ -1394,6 +1395,7 @@ bool Config::SaveIni()
 
         ini.SetValue("Upscalers", "RRAllowRegularUpscalers",
                      GetBoolValue(Instance()->RRAllowRegularUpscalers.value_for_config()).c_str());
+        ini.SetValue("Upscalers", "FsrRRDebugView", GetIntValue(Instance()->FsrRRDebugView.value_for_config()).c_str());
     }
 
     // Frame Generation

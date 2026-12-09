@@ -131,6 +131,8 @@ class FSRDPreprocessor_Dx12
 
         ID3D12Resource* InRawColor;
         ID3D12Resource* InColorBeforeParticles; // NVSDK_NGX_Parameter_DLSSD_ColorBeforeParticles (Optional)
+
+        uint32_t Flags = 0; // CompFlags. RawSourceBlit shows the conversion's first signal, for when the denoiser is skipped
     };
 
   public:
