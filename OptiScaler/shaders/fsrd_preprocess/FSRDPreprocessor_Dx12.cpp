@@ -310,12 +310,14 @@ struct FSRDPreprocessor_Dx12::Impl
                                                      .InLinearDepth = m_LinearDepth.Get(),
                                                      .InDepthGradient = m_out.Motion.Get() } };
 
-            FloorFilter::Output out = { .Resources = { .OutColor = m_outputBuffer2.Get() } };
+            // Write to the buffer that isn't being read, a pass must never read what it writes
+            ID3D12Resource* floorDst =
+                (m_smoothFloor == m_outputBuffer1.Get()) ? m_outputBuffer2.Get() : m_outputBuffer1.Get();
+            FloorFilter::Output out = { .Resources = { .OutColor = floorDst } };
 
             m_floorFilterShader.Dispatch(cmdList, cbData, in.AsArray, out.AsArray, dispatchSize);
 
-            std::swap(m_outputBuffer1, m_outputBuffer2);
-            m_smoothFloor = m_outputBuffer1.Get();
+            m_smoothFloor = floorDst;
         }
 
         ++m_floorFrameIndex;

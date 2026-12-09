@@ -7,6 +7,14 @@ struct ffxDispatchDescUpscale;
 
 class FsrRayRegenerationDx12
 {
+  public:
+    enum class Status
+    {
+        Denoised, // The output holds the denoised color
+        Skipped,  // Nothing was recorded, this frame goes on with the original color
+        Failed,   // Unusable, or a dispatch broke part way. Time for the fallback backend
+    };
+
   private:
     void* _context = nullptr;
     std::unique_ptr<FSRDPreprocessor_Dx12> _converter;
@@ -15,10 +23,18 @@ class FsrRayRegenerationDx12
     uint32_t _maxWidth = 0;
     uint32_t _maxHeight = 0;
     uint32_t _frameIndex = 0;
+    uint32_t _skippedFrames = 0; // In a row
+    bool _resetHistory = false;  // The history doesn't line up with the game's motion vectors after a skipped frame
+
+    // Sits this frame out. Turns into a failure once too many frames in a row were skipped
+    Status Skip(const char* reason);
 
   public:
     ~FsrRayRegenerationDx12();
     bool Init(ID3D12Device* device, uint32_t maxWidth, uint32_t maxHeight);
-    ID3D12Resource* Denoise(ID3D12GraphicsCommandList* commandList, const NVSDK_NGX_Parameter& parameters,
-                            const ffxDispatchDescUpscale& upscale, bool depthInverted);
+    Status Fail(const char* reason);
+
+    // Skipped is returned before anything is recorded on the command list, so a skipped frame leaves no state behind
+    Status Denoise(ID3D12GraphicsCommandList* commandList, const NVSDK_NGX_Parameter& parameters,
+                   const ffxDispatchDescUpscale& upscale, bool depthInverted, ID3D12Resource*& output);
 };

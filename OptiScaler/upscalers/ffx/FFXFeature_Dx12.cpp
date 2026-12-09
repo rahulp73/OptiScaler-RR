@@ -356,24 +356,33 @@ bool FFXFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList, 
 
     if (_runRayRegeneration)
     {
+        using Status = FsrRayRegenerationDx12::Status;
+
         ID3D12Resource* denoised = nullptr;
+        Status status = Status::Failed;
         if (!GetSubrect(SubrectSlot::Color).HasOffset() && !GetSubrect(SubrectSlot::Depth).HasOffset() &&
             !GetSubrect(SubrectSlot::MV).HasOffset())
         {
-            denoised = _rayRegeneration->Denoise(InCommandList, *InParameters, params, DepthInverted());
+            status = _rayRegeneration->Denoise(InCommandList, *InParameters, params, DepthInverted(), denoised);
+        }
+        else
+        {
+            status = _rayRegeneration->Fail("it can't process offset color, depth or motion vector inputs");
         }
 
-        if (denoised != nullptr)
+        if (status == Status::Denoised)
         {
             paramColor = denoised;
             params.color = ffxApiGetResourceDX12(denoised, FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ);
         }
-        else
+        else if (status == Status::Failed)
         {
             // Complete this frame with the original color, then use the normal RR backend fallback.
             _runRayRegeneration = false;
             State::Instance().changeBackend[Handle()->Id] = Nvngx_RR::InitFailed(this);
         }
+
+        // Skipped: only this frame goes through the upscaler with the original color
     }
 
     LOG_DEBUG("Sharpness: {0}", params.sharpness);

@@ -97,19 +97,44 @@ bool FsrRayRegenerationDx12::Init(ID3D12Device* device, uint32_t maxWidth, uint3
     return true;
 }
 
-ID3D12Resource* FsrRayRegenerationDx12::Denoise(ID3D12GraphicsCommandList* commandList,
-                                                const NVSDK_NGX_Parameter& parameters,
-                                                const ffxDispatchDescUpscale& upscale, bool depthInverted)
+// A single odd frame (a camera cut, a loading screen, a resize) shouldn't end the denoiser for the whole session
+constexpr uint32_t kMaxSkippedFrames = 60;
+
+FsrRayRegenerationDx12::Status FsrRayRegenerationDx12::Skip(const char* reason)
 {
+    _resetHistory = true;
+
+    if (++_skippedFrames == 1)
+        LOG_WARN("FSR Ray Regeneration is skipping a frame, {}", reason);
+
+    if (_skippedFrames >= kMaxSkippedFrames)
+    {
+        LOG_WARN("FSR Ray Regeneration skipped {} frames in a row, giving up", _skippedFrames);
+        return Status::Failed;
+    }
+
+    return Status::Skipped;
+}
+
+FsrRayRegenerationDx12::Status FsrRayRegenerationDx12::Fail(const char* reason)
+{
+    LOG_WARN("FSR Ray Regeneration failed, {}", reason);
+    return Status::Failed;
+}
+
+FsrRayRegenerationDx12::Status FsrRayRegenerationDx12::Denoise(ID3D12GraphicsCommandList* commandList,
+                                                               const NVSDK_NGX_Parameter& parameters,
+                                                               const ffxDispatchDescUpscale& upscale,
+                                                               bool depthInverted, ID3D12Resource*& output)
+{
+    output = nullptr;
+
     const auto [width, height] = upscale.renderSize;
     if (width == 0 || height == 0 || width > _maxWidth || height > _maxHeight)
-        return nullptr;
+        return Skip("the render size is outside what the denoiser was created for");
 
     if (HasDenoiserInputOffsets(parameters))
-    {
-        LOG_WARN("FSR Ray Regeneration cannot process offset DLSS denoiser inputs");
-        return nullptr;
-    }
+        return Fail("it can't process offset DLSS denoiser inputs");
 
     FSRDPreprocessor_Dx12::ConversionDesc conversion {};
     auto& inputs = conversion.Resources;
@@ -126,16 +151,14 @@ ID3D12Resource* FsrRayRegenerationDx12::Denoise(ID3D12GraphicsCommandList* comma
     if (inputs.InColor == nullptr || inputs.InDepth == nullptr || inputs.InMotionVectors == nullptr ||
         inputs.InNormals == nullptr || inputs.InDiffAlbedo == nullptr || inputs.InSpecAlbedo == nullptr)
     {
-        LOG_WARN("FSR Ray Regeneration requires DLSS depth, motion, normal, and albedo textures");
-        return nullptr;
+        return Skip("it needs the DLSS depth, motion, normal and albedo textures");
     }
 
     XMFLOAT4X4 view {};
     XMFLOAT4X4 projection {};
     if (!GetMatrix(parameters, "WorldToViewMatrix", view) || !GetMatrix(parameters, "ViewToClipMatrix", projection))
     {
-        LOG_WARN("FSR Ray Regeneration requires DLSS view and projection matrices");
-        return nullptr;
+        return Skip("it needs the DLSS view and projection matrices");
     }
 
     XMVECTOR viewDeterminant {};
@@ -148,11 +171,11 @@ ID3D12Resource* FsrRayRegenerationDx12::Denoise(ID3D12GraphicsCommandList* comma
         return std::isfinite(value) && std::abs(value) > 1e-12f;
     };
     if (!invertible(viewDeterminant) || !invertible(projectionDeterminant))
-        return nullptr;
+        return Skip("the view or projection matrix can't be inverted");
 
     XMFLOAT3 camera {};
     XMStoreFloat3(&camera, inverseView.r[3]);
-    const bool reset = upscale.reset || _frameIndex == 0;
+    const bool reset = upscale.reset || _frameIndex == 0 || _resetHistory;
     const auto& cfg = *Config::Instance();
     conversion.NearPlane =
         ViewDepth(inverseProjection, depthInverted ? 1.0f : 0.0f, cfg.FsrCameraNear.value_or_default());
@@ -178,8 +201,9 @@ ID3D12Resource* FsrRayRegenerationDx12::Denoise(ID3D12GraphicsCommandList* comma
     if (packedRoughness != 0 || inputs.InRoughness == nullptr)
         conversion.Flags |= static_cast<uint32_t>(FSRDPreprocessor_Dx12::ConvFlags::IsRoughnessPacked);
 
+    // From here on commands are recorded, so a failure can't be skipped over
     if (!_converter->DispatchConversion(commandList, conversion))
-        return nullptr;
+        return Fail("the input conversion failed");
 
     FsrDenoiserApi::Signal diffuse {};
     FsrDenoiserApi::Signal specular {};
@@ -208,19 +232,24 @@ ID3D12Resource* FsrRayRegenerationDx12::Denoise(ID3D12GraphicsCommandList* comma
     if (result != FFX_API_RETURN_OK)
     {
         LOG_WARN("FSR Ray Regeneration dispatch failed: {}", FfxApiProxy::ReturnCodeToString(result));
-        return nullptr;
+        return Status::Failed;
     }
 
     FSRDPreprocessor_Dx12::CompositionDesc composition {};
     composition.DstTexSize = conversion.RenderSize;
     composition.CorrelationBias = 1.0f;
     composition.InRawColor = inputs.InColor;
-    composition.InColorBeforeParticles = GetTexture(parameters, "DLSSD.ColorBeforeParticles");
+    // DLSS-RR's ColorBeforeParticles is the scene color before particles, not a premultiplied particle layer. The
+    // composition shader would replace the denoised image with it, so it stays unset until particles are handled
+    composition.InColorBeforeParticles = nullptr;
     if (!_converter->DispatchComposition(commandList, composition))
-        return nullptr;
+        return Fail("the output composition failed");
 
     _previousView = view;
     _previousCamera = camera;
     ++_frameIndex;
-    return _converter->GetCompositionOutput();
+    _skippedFrames = 0;
+    _resetHistory = false;
+    output = _converter->GetCompositionOutput();
+    return Status::Denoised;
 }
