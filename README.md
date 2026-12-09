@@ -153,7 +153,7 @@ Please check [this](Config.md) document for configuration parameters and explana
 
 ### FSR Ray Regeneration
 
-After building and installing it, set `RRUpscaler=fsrr` in [OptiScaler.ini](OptiScaler.ini#L26), then enable Ray Reconstruction in the game. I used Cyberpunk 2077 as the reference title for the buffer conversion.
+After building and installing it, set `RRUpscaler=fsrr` in [OptiScaler.ini](OptiScaler.ini#L26), then enable Ray Reconstruction in the game. In-game testing is pending.
 
 OptiScaler converts the game's lighting buffers for AMD FSR Ray Regeneration and feeds the denoised color to the selected FSR DX12 upscaler. This experimental backend targets Radeon RX 9000 GPUs and uses the `amd_fidelityfx_denoiser_dx12.dll` runtime from the bundled FSR SDK. Games must provide the DLSS Ray Reconstruction inputs, including view and projection matrices. Set `RRUpscaler=auto` to restore default backend selection.
 
