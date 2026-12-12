@@ -1456,8 +1456,11 @@ static void RenderFsrRayRegenerationDebugCombo(float menuResScale)
     const auto& shown = Get(config->FsrRRDebugView.value_or_default());
     const int shownIndex = static_cast<int>(&shown - kViews);
 
-    ImGui::SetNextItemWidth(260.0f * menuResScale);
-    if (ImGui::BeginCombo("FSR-RR Debug View", shown.name))
+    // The number is the one FsrRRDebugView takes in the ini, and what testers are asked for by
+    const auto label = [](int index) { return std::format("{:>2} - {}", index, kViews[index].name); };
+
+    ImGui::SetNextItemWidth(300.0f * menuResScale);
+    if (ImGui::BeginCombo("FSR-RR Debug View", label(shownIndex).c_str()))
     {
         for (int i = 0; i < static_cast<int>(kViewCount); i++)
         {
@@ -1465,7 +1468,7 @@ static void RenderFsrRayRegenerationDebugCombo(float menuResScale)
                 ImGui::Separator();
 
             // Not saved, a view left on in the ini would be easy to forget
-            if (ImGui::Selectable(kViews[i].name, i == shownIndex))
+            if (ImGui::Selectable(label(i).c_str(), i == shownIndex))
                 config->FsrRRDebugView.set_volatile_value(i);
         }
 
@@ -1475,9 +1478,9 @@ static void RenderFsrRayRegenerationDebugCombo(float menuResScale)
     if (ImGui::IsItemHovered())
     {
         ImGui::SetTooltip("Shows a step of FSR Ray Regeneration in place of the image.\n"
-                          "The views from Converted to Floor color show the input conversion and skip the denoiser.\n"
-                          "The Denoised ones run it. The image still goes through the FSR upscaler.\n"
-                          "Not saved, FsrRRDebugView in the ini sets one at start.");
+                          "1-17 show the input conversion and skip the denoiser, 18-22 run it.\n"
+                          "The image still goes through the FSR upscaler.\n"
+                          "Not saved, FsrRRDebugView in the ini takes the same number at start.");
     }
 
     if (shown.stage != Stage::None)
