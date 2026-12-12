@@ -2,6 +2,8 @@
 
 #include <shaders/fsrd_preprocess/FSRDPreprocessor_Dx12.h>
 
+#include <string>
+
 struct NVSDK_NGX_Parameter;
 struct ffxDispatchDescUpscale;
 
@@ -25,9 +27,15 @@ class FsrRayRegenerationDx12
     uint32_t _frameIndex = 0;
     uint32_t _skippedFrames = 0; // In a row
     bool _resetHistory = false;  // The history doesn't line up with the game's motion vectors after a skipped frame
+    std::string _loggedInputs;   // The inputs last written to the log, they're written again when they change
 
     // Sits this frame out. Turns into a failure once too many frames in a row were skipped
     Status Skip(const char* reason);
+
+    // Writes which inputs the game sends to the log, with their formats and the game's parameter names, so a tester's
+    // log shows what's missing or unexpected. Only when the inputs change
+    void LogInputs(const NVSDK_NGX_Parameter& parameters, const FSRDPreprocessor_Dx12::InputResources& inputs,
+                   uint32_t width, uint32_t height);
 
   public:
     ~FsrRayRegenerationDx12();

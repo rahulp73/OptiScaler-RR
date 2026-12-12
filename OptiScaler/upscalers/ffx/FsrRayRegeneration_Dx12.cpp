@@ -4,10 +4,15 @@
 #include <proxies/FfxApi_Proxy.h>
 #include <shaders/fsrd_preprocess/FSRDenoiserApi.h>
 #include <upscalers/ffx/FsrRayRegenerationDebug.h>
+#include <NVNGX_Parameter.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
+#include <format>
+#include <string_view>
+#include <vector>
 
 using namespace DirectX;
 
@@ -56,6 +61,103 @@ float ViewDepth(const XMMATRIX& inverseProjection, float depth, float fallback)
 
     const auto distance = std::abs(XMVectorGetZ(view) / w);
     return std::isfinite(distance) ? distance : fallback;
+}
+
+// Diagnostics for the log
+
+const char* FormatName(DXGI_FORMAT format)
+{
+    switch (format)
+    {
+#define FSRR_FORMAT(name)                                                                                              \
+    case DXGI_FORMAT_##name:                                                                                           \
+        return #name;
+        FSRR_FORMAT(R32G32B32A32_TYPELESS)
+        FSRR_FORMAT(R32G32B32A32_FLOAT)
+        FSRR_FORMAT(R16G16B16A16_TYPELESS)
+        FSRR_FORMAT(R16G16B16A16_FLOAT)
+        FSRR_FORMAT(R16G16B16A16_UNORM)
+        FSRR_FORMAT(R16G16B16A16_SNORM)
+        FSRR_FORMAT(R32G32_TYPELESS)
+        FSRR_FORMAT(R32G32_FLOAT)
+        FSRR_FORMAT(R32G8X24_TYPELESS)
+        FSRR_FORMAT(D32_FLOAT_S8X24_UINT)
+        FSRR_FORMAT(R10G10B10A2_TYPELESS)
+        FSRR_FORMAT(R10G10B10A2_UNORM)
+        FSRR_FORMAT(R11G11B10_FLOAT)
+        FSRR_FORMAT(R8G8B8A8_TYPELESS)
+        FSRR_FORMAT(R8G8B8A8_UNORM)
+        FSRR_FORMAT(R8G8B8A8_UNORM_SRGB)
+        FSRR_FORMAT(R8G8B8A8_SNORM)
+        FSRR_FORMAT(R8G8B8A8_UINT)
+        FSRR_FORMAT(R16G16_TYPELESS)
+        FSRR_FORMAT(R16G16_FLOAT)
+        FSRR_FORMAT(R16G16_UNORM)
+        FSRR_FORMAT(R16G16_SNORM)
+        FSRR_FORMAT(R32_TYPELESS)
+        FSRR_FORMAT(D32_FLOAT)
+        FSRR_FORMAT(R32_FLOAT)
+        FSRR_FORMAT(R24G8_TYPELESS)
+        FSRR_FORMAT(D24_UNORM_S8_UINT)
+        FSRR_FORMAT(R8G8_TYPELESS)
+        FSRR_FORMAT(R8G8_UNORM)
+        FSRR_FORMAT(R16_TYPELESS)
+        FSRR_FORMAT(R16_FLOAT)
+        FSRR_FORMAT(R16_UNORM)
+        FSRR_FORMAT(R8_TYPELESS)
+        FSRR_FORMAT(R8_UNORM)
+        FSRR_FORMAT(R8_UINT)
+        FSRR_FORMAT(B8G8R8A8_UNORM)
+        FSRR_FORMAT(R9G9B9E5_SHAREDEXP)
+#undef FSRR_FORMAT
+    default:
+        return "other";
+    }
+}
+
+std::string DescribeTexture(ID3D12Resource* resource)
+{
+    if (resource == nullptr)
+        return "MISSING";
+
+    const auto desc = resource->GetDesc();
+    auto text = std::format("{}x{} {} ({})", desc.Width, desc.Height, FormatName(desc.Format),
+                            static_cast<int>(desc.Format));
+
+    if (desc.MipLevels > 1)
+        text += std::format(", {} mips", desc.MipLevels);
+
+    return text;
+}
+
+// The game's parameter names holding hint, to find an input it sends under another name than the one read here
+std::string KeyCandidates(const std::vector<std::string>& keys, std::string_view hint)
+{
+    std::string found;
+
+    for (const auto& key : keys)
+    {
+        std::string lower = key;
+        std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+        if (lower.find(hint) == std::string::npos)
+            continue;
+
+        if (!found.empty())
+            found += ", ";
+
+        found += key;
+    }
+
+    return found.empty() ? "none" : found;
+}
+
+std::string MatrixText(const XMFLOAT4X4& m)
+{
+    return std::format("[{:.4f} {:.4f} {:.4f} {:.4f} | {:.4f} {:.4f} {:.4f} {:.4f} | {:.4f} {:.4f} {:.4f} {:.4f} | "
+                       "{:.4f} {:.4f} {:.4f} {:.4f}]",
+                       m._11, m._12, m._13, m._14, m._21, m._22, m._23, m._24, m._31, m._32, m._33, m._34, m._41,
+                       m._42, m._43, m._44);
 }
 } // namespace
 
@@ -123,6 +225,94 @@ FsrRayRegenerationDx12::Status FsrRayRegenerationDx12::Fail(const char* reason)
     return Status::Failed;
 }
 
+void FsrRayRegenerationDx12::LogInputs(const NVSDK_NGX_Parameter& parameters,
+                                       const FSRDPreprocessor_Dx12::InputResources& inputs, uint32_t width,
+                                       uint32_t height)
+{
+    struct Input
+    {
+        const char* name;
+        ID3D12Resource* resource;
+        std::string_view hint; // Part of the parameter names that could hold it, listed when it's missing
+    };
+
+    const Input entries[] = {
+        { "color", inputs.InColor, {} },
+        { "depth", inputs.InDepth, {} },
+        { "motion vectors", inputs.InMotionVectors, {} },
+        { "normals", inputs.InNormals, "normal" },
+        { "roughness", inputs.InRoughness, "rough" },
+        { "specular hit distance", inputs.InSpecHitDist, "hit" },
+        { "diffuse albedo", inputs.InDiffAlbedo, "albedo" },
+        { "specular albedo", inputs.InSpecAlbedo, "albedo" },
+        { "bias mask", inputs.InBiasMask, {} },
+    };
+
+    void* matrix = nullptr;
+    const bool hasView = parameters.Get("WorldToViewMatrix", &matrix) == NVSDK_NGX_Result_Success && matrix != nullptr;
+    matrix = nullptr;
+    const bool hasProjection =
+        parameters.Get("ViewToClipMatrix", &matrix) == NVSDK_NGX_Result_Success && matrix != nullptr;
+
+    std::string described = std::format("{}x{} {} {}", width, height, hasView, hasProjection);
+    for (const auto& entry : entries)
+        described += std::format("|{}", DescribeTexture(entry.resource));
+
+    if (described == _loggedInputs)
+        return;
+
+    _loggedInputs = described;
+
+    LOG_INFO("FSR Ray Regeneration inputs, render {}x{} (max {}x{}), view matrix {}, projection matrix {}", width,
+             height, _maxWidth, _maxHeight, hasView ? "found" : "MISSING", hasProjection ? "found" : "MISSING");
+
+    for (const auto& entry : entries)
+        LOG_INFO("FSR Ray Regeneration input {}: {}", entry.name, DescribeTexture(entry.resource));
+
+    // The game's own names, to find an input it sends under a name that isn't the one read here
+    const auto* table = dynamic_cast<const NVNGX_Parameters*>(&parameters);
+    if (table == nullptr)
+    {
+        LOG_INFO("FSR Ray Regeneration can't list the parameter names, the table isn't OptiScaler's");
+        return;
+    }
+
+    auto keys = table->enumerate();
+    std::ranges::sort(keys);
+
+    for (const auto& entry : entries)
+    {
+        if (entry.resource == nullptr && !entry.hint.empty())
+        {
+            LOG_INFO("FSR Ray Regeneration input {} is missing, parameter names with '{}': {}", entry.name, entry.hint,
+                     KeyCandidates(keys, entry.hint));
+        }
+    }
+
+    if (!hasView || !hasProjection)
+    {
+        LOG_INFO("FSR Ray Regeneration matrix is missing, parameter names with 'matrix': {}",
+                 KeyCandidates(keys, "matrix"));
+    }
+
+    constexpr size_t kPerLine = 8;
+    for (size_t i = 0; i < keys.size(); i += kPerLine)
+    {
+        const size_t end = std::min(i + kPerLine, keys.size());
+        std::string line;
+
+        for (size_t j = i; j < end; j++)
+        {
+            if (!line.empty())
+                line += ", ";
+
+            line += keys[j];
+        }
+
+        LOG_INFO("FSR Ray Regeneration parameter names {}-{} of {}: {}", i + 1, end, keys.size(), line);
+    }
+}
+
 FsrRayRegenerationDx12::Status FsrRayRegenerationDx12::Denoise(ID3D12GraphicsCommandList* commandList,
                                                                const NVSDK_NGX_Parameter& parameters,
                                                                const ffxDispatchDescUpscale& upscale,
@@ -148,6 +338,8 @@ FsrRayRegenerationDx12::Status FsrRayRegenerationDx12::Denoise(ID3D12GraphicsCom
     inputs.InDiffAlbedo = GetTexture(parameters, "DLSS.Input.DiffuseAlbedo");
     inputs.InSpecAlbedo = GetTexture(parameters, "DLSS.Input.SpecularAlbedo");
     inputs.InBiasMask = GetTexture(parameters, NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask);
+
+    LogInputs(parameters, inputs, width, height);
 
     if (inputs.InColor == nullptr || inputs.InDepth == nullptr || inputs.InMotionVectors == nullptr ||
         inputs.InNormals == nullptr || inputs.InDiffAlbedo == nullptr || inputs.InSpecAlbedo == nullptr)
@@ -193,13 +385,15 @@ FsrRayRegenerationDx12::Status FsrRayRegenerationDx12::Denoise(ID3D12GraphicsCom
     conversion.Flags = static_cast<uint32_t>(FSRDPreprocessor_Dx12::ConvFlags::NonGammaAlbedo);
 
     int hardwareDepth = 1;
-    parameters.Get("DLSS.Use.HW.Depth", &hardwareDepth);
+    const bool hardwareDepthSet = parameters.Get("DLSS.Use.HW.Depth", &hardwareDepth) == NVSDK_NGX_Result_Success;
     if (hardwareDepth == 0)
         conversion.Flags |= static_cast<uint32_t>(FSRDPreprocessor_Dx12::ConvFlags::IsDepthLinear);
 
     int packedRoughness = inputs.InRoughness == nullptr ? 1 : 0;
-    parameters.Get("DLSS.Roughness.Mode", &packedRoughness);
-    if (packedRoughness != 0 || inputs.InRoughness == nullptr)
+    const bool roughnessModeSet =
+        parameters.Get("DLSS.Roughness.Mode", &packedRoughness) == NVSDK_NGX_Result_Success;
+    const bool roughnessPacked = packedRoughness != 0 || inputs.InRoughness == nullptr;
+    if (roughnessPacked)
         conversion.Flags |= static_cast<uint32_t>(FSRDPreprocessor_Dx12::ConvFlags::IsRoughnessPacked);
 
     // A debug view of the conversion is shown in place of the image, the denoiser has nothing to do then
@@ -207,6 +401,23 @@ FsrRayRegenerationDx12::Status FsrRayRegenerationDx12::Denoise(ID3D12GraphicsCom
     const bool debugConversion = debugView.stage == FsrRayRegenerationDebug::Stage::Conversion;
     if (debugConversion)
         conversion.Flags |= debugView.flag;
+
+    // What the denoiser is told about the camera, on the first frame and again once things have settled. Wrong
+    // matrices, planes or modes show up here
+    if (_frameIndex == 0 || _frameIndex == 300)
+    {
+        LOG_INFO("FSR Ray Regeneration frame {}: near {:.4f}, far {:.4f}, depth inverted {}, hardware depth {} ({}), "
+                 "roughness {} ({}), reset {}, debug view '{}'",
+                 _frameIndex, conversion.NearPlane, conversion.FarPlane, depthInverted, hardwareDepth != 0,
+                 hardwareDepthSet ? "set by the game" : "not set, assumed", roughnessPacked ? "packed" : "separate",
+                 roughnessModeSet ? "mode set by the game" : "mode not set", reset, debugView.name);
+        LOG_INFO("FSR Ray Regeneration motion vector scale ({}, {}), jitter ({:.4f}, {:.4f}), camera ({:.2f}, {:.2f}, "
+                 "{:.2f})",
+                 upscale.motionVectorScale.x, upscale.motionVectorScale.y, upscale.jitterOffset.x,
+                 upscale.jitterOffset.y, camera.x, camera.y, camera.z);
+        LOG_INFO("FSR Ray Regeneration view matrix: {}", MatrixText(view));
+        LOG_INFO("FSR Ray Regeneration projection matrix: {}", MatrixText(projection));
+    }
 
     // From here on commands are recorded, so a failure can't be skipped over
     if (!_converter->DispatchConversion(commandList, conversion))
