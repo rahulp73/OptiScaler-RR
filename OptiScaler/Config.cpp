@@ -92,6 +92,7 @@ bool Config::Reload(std::filesystem::path iniPath)
             RRAllowRegularUpscalers.set_from_config(readBool("Upscalers", "RRAllowRegularUpscalers"));
             FsrRRDebugView.set_from_config(readInt("Upscalers", "FsrRRDebugView"));
             FsrRRFloorIsolation.set_from_config(readFloat("Upscalers", "FsrRRFloorIsolation"));
+            FsrRRHitDistRoughness.set_from_config(readFloat("Upscalers", "FsrRRHitDistRoughness"));
 
             for (size_t i = 0; i < FsrRayRegenerationTuning::kCount; i++)
                 FsrRRTuning[i].set_from_config(readFloat("Upscalers", FsrRayRegenerationTuning::kSettings[i].iniName));
@@ -1402,6 +1403,8 @@ bool Config::SaveIni()
         ini.SetValue("Upscalers", "FsrRRDebugView", GetIntValue(Instance()->FsrRRDebugView.value_for_config()).c_str());
         ini.SetValue("Upscalers", "FsrRRFloorIsolation",
                      GetFloatValue(Instance()->FsrRRFloorIsolation.value_for_config()).c_str());
+        ini.SetValue("Upscalers", "FsrRRHitDistRoughness",
+                     GetFloatValue(Instance()->FsrRRHitDistRoughness.value_for_config()).c_str());
 
         for (size_t i = 0; i < FsrRayRegenerationTuning::kCount; i++)
         {

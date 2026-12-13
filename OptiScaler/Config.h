@@ -580,6 +580,8 @@ class Config
     // How much of the image FSR Ray Regeneration keeps out of the denoiser, 1 keeps the conversion's own estimate.
     // Higher is sharper with more ray tracing noise, lower is smoother
     CustomOptional<float> FsrRRFloorIsolation { 1.0f };
+    // FSR Ray Regeneration gets the specular hit distance on surfaces with a roughness below this
+    CustomOptional<float> FsrRRHitDistRoughness { 0.2f };
     // AMD's denoiser tuning values in the order of FsrRayRegenerationTuning::kSettings, unset ones stay at AMD's defaults
     std::array<CustomOptional<float, NoDefault>, FsrRayRegenerationTuning::kCount> FsrRRTuning;
 

@@ -1508,6 +1508,17 @@ static void RenderFsrRayRegenerationTuning(float menuResScale)
                           "Ctrl + click to type a value.");
     }
 
+    float hitDistRoughness = config->FsrRRHitDistRoughness.value_or_default();
+    ImGui::SetNextItemWidth(300.0f * menuResScale);
+    if (ImGui::SliderFloat("FSR-RR Hit Distance Roughness", &hitDistRoughness, 0.0f, 1.0f, "%.2f"))
+        config->FsrRRHitDistRoughness = hitDistRoughness;
+
+    if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("The denoiser gets the reflection hit distance on surfaces smoother than this.\n"
+                          "Higher uses it on rougher surfaces too. 0.20 is the default.");
+    }
+
     if (!ImGui::TreeNode("AMD denoiser tuning##FsrRRTuning"))
         return;
 

@@ -119,6 +119,8 @@ class FSRDPreprocessor_Dx12
         float FloorIsolation;
 
         uint32_t Flags; // Dynamic configuration flags. See: ConfigFlags
+
+        float HitDistRoughness; // Hit distance is used on surfaces smoother than this
     };
 
     /**

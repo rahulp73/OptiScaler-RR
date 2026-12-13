@@ -92,6 +92,8 @@ cbuffer CB_Packing : register(b0)
 
     float FloorIsolation;
     uint Flags;
+
+    float HitDistRoughness; // Hit distance is used on surfaces smoother than this
 };
 
 bool IsSet(uint mask) { return (Flags & mask) == mask; }
@@ -222,7 +224,7 @@ void CSMain(uint3 groupID : SV_GroupID, uint3 gtID : SV_GroupThreadID)
             floorColor.rgb += residual;
 
             // Mask out specular tracking if the surface isn't smooth enough
-            const float canUseHitDist = (roughness < 0.2f) * (1.0f - isEmissive);
+            const float canUseHitDist = (roughness < HitDistRoughness) * (1.0f - isEmissive);
             hitDist = GetSafeFP16(InSpecHitDist[px] * canUseHitDist);
 
             [branch]

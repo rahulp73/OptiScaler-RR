@@ -139,6 +139,8 @@ struct alignas(16) Constants
 
     float FloorIsolation;
     uint32_t Flags; // Dynamic configuration flags. See: ConfigFlags
+
+    float HitDistRoughness; // Hit distance is used on surfaces smoother than this
 };
 
 union Input

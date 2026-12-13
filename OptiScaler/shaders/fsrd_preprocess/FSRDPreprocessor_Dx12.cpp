@@ -376,7 +376,8 @@ struct FSRDPreprocessor_Dx12::Impl
                                                 .NearPlane = desc.NearPlane,
                                                 .FarPlane = desc.FarPlane,
                                                 .FloorIsolation = desc.FloorIsolation,
-                                                .Flags = desc.Flags | UINT(ConvFlags::Mode2Signal) };
+                                                .Flags = desc.Flags | UINT(ConvFlags::Mode2Signal),
+                                                .HitDistRoughness = desc.HitDistRoughness };
 
         in.Resources.InBlurColor = m_smoothFloor;
 

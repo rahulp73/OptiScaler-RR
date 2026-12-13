@@ -508,6 +508,7 @@ FsrRayRegenerationDx12::Status FsrRayRegenerationDx12::Denoise(ID3D12GraphicsCom
     conversion.PrevViewMatrix = reset ? view : _previousView;
     conversion.RenderSize = { static_cast<float>(width), static_cast<float>(height), 1.0f / width, 1.0f / height };
     conversion.FloorIsolation = std::max(0.0f, cfg.FsrRRFloorIsolation.value_or_default());
+    conversion.HitDistRoughness = std::clamp(cfg.FsrRRHitDistRoughness.value_or_default(), 0.0f, 1.0f);
     conversion.Flags = static_cast<uint32_t>(FSRDPreprocessor_Dx12::ConvFlags::NonGammaAlbedo);
 
     int hardwareDepth = 1;
@@ -555,7 +556,8 @@ FsrRayRegenerationDx12::Status FsrRayRegenerationDx12::Denoise(ID3D12GraphicsCom
                                                                 : std::string("unknown"));
         }
 
-        LOG_INFO("FSR Ray Regeneration floor isolation {:.2f}, tuning: {}", conversion.FloorIsolation, tuning);
+        LOG_INFO("FSR Ray Regeneration floor isolation {:.2f}, hit distance roughness {:.2f}, tuning: {}",
+                 conversion.FloorIsolation, conversion.HitDistRoughness, tuning);
     }
 
     // From here on commands are recorded, so a failure can't be skipped over
