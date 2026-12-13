@@ -32,7 +32,9 @@ namespace FsrDenoiserApi
 inline constexpr uint32_t Version = (1u << 22) | (2u << 12) | 1u;
 inline constexpr ffxStructType_t Effect = 0x00050000u;
 inline constexpr ffxStructType_t CreateType = Effect | 0x01;
+inline constexpr ffxStructType_t ConfigureKeyValueType = Effect | 0x21;
 inline constexpr ffxStructType_t DispatchType = Effect | 0x41;
+inline constexpr ffxStructType_t QueryDefaultKeyValueType = Effect | 0x81;
 inline constexpr ffxStructType_t IndirectDiffuseType = Effect | 0x47;
 inline constexpr ffxStructType_t IndirectSpecularType = Effect | 0x48;
 inline constexpr uint32_t IndirectSignals = (1u << 4) | (1u << 5);
@@ -47,6 +49,24 @@ struct Create
     uint32_t signalFlags;
     uint32_t checkerboardSignalFlags;
     uint32_t flags;
+};
+
+// ffxConfigureDescDenoiserKeyValue
+struct ConfigureKeyValue
+{
+    ffxConfigureDescHeader header;
+    uint64_t key;
+    uint64_t count;
+    const void* data;
+};
+
+// ffxQueryDescDenoiserGetDefaultKeyValue
+struct QueryDefaultKeyValue
+{
+    ffxQueryDescHeader header;
+    uint64_t key;
+    uint64_t count;
+    void* data;
 };
 
 struct Signal

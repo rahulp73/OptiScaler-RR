@@ -512,6 +512,7 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="upscalers\ffx\FFXFeature_Dx12.h" />
     <ClInclude Include="upscalers\ffx\FsrRayRegeneration_Dx12.h" />
     <ClInclude Include="upscalers\ffx\FsrRayRegenerationDebug.h" />
+    <ClInclude Include="upscalers\ffx\FsrRayRegenerationTuning.h" />
     <ClInclude Include="shaders\fsrd_preprocess\FSRDenoiserApi.h" />
     <ClInclude Include="shaders\fsrd_preprocess\FSRDPreprocessor_Dx12.h" />
     <ClInclude Include="shaders\fsrd_preprocess\FSRDShaderData.h" />

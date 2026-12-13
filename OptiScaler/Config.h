@@ -2,6 +2,9 @@
 #include "SysUtils.h"
 #include "State.h"
 
+#include <upscalers/ffx/FsrRayRegenerationTuning.h>
+
+#include <array>
 #include <optional>
 #include <filesystem>
 
@@ -574,6 +577,11 @@ class Config
     // FSR Ray Regeneration debug view, an index of FsrRayRegenerationDebug::kViews, 0 is off. FsrRRDebugView in the ini,
     // the one picked in the menu isn't saved
     CustomOptional<int> FsrRRDebugView { 0 };
+    // How much of the image FSR Ray Regeneration keeps out of the denoiser, 1 keeps the conversion's own estimate.
+    // Higher is sharper with more ray tracing noise, lower is smoother
+    CustomOptional<float> FsrRRFloorIsolation { 1.0f };
+    // AMD's denoiser tuning values in the order of FsrRayRegenerationTuning::kSettings, unset ones stay at AMD's defaults
+    std::array<CustomOptional<float, NoDefault>, FsrRayRegenerationTuning::kCount> FsrRRTuning;
 
     // UpscalerIndex of [FSR] for the regular FFX upscaler, of [<name>] for a custom one
     CustomOptional<int>& FfxUpscalerIndexFor(const std::string& custom)

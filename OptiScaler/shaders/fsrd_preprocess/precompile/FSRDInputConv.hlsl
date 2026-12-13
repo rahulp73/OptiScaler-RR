@@ -275,7 +275,8 @@ void CSMain(uint3 groupID : SV_GroupID, uint3 gtID : SV_GroupThreadID)
             {
                 // Inputs
                 case FLAGS_DEBUG_IN_SPEC_HIT_DIST:
-                    debugColor = TurboColormap(frac(hitDist * 0.1f));
+                    // The game's value, before the roughness and emissive filter. Black is no distance
+                    debugColor = InSpecHitDist[px] > 0.0f ? TurboColormap(frac(InSpecHitDist[px] * 0.1f)) : float3(0.0f, 0.0f, 0.0f);
                     break;
 
                 case FLAGS_DEBUG_NORM_DEPTH:

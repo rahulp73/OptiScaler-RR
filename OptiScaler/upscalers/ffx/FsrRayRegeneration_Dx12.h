@@ -1,7 +1,10 @@
 #pragma once
 
 #include <shaders/fsrd_preprocess/FSRDPreprocessor_Dx12.h>
+#include <upscalers/ffx/FsrRayRegenerationTuning.h>
 
+#include <array>
+#include <optional>
 #include <string>
 
 struct NVSDK_NGX_Parameter;
@@ -29,8 +32,18 @@ class FsrRayRegenerationDx12
     bool _resetHistory = false;  // The history doesn't line up with the game's motion vectors after a skipped frame
     std::string _loggedInputs;   // The inputs last written to the log, they're written again when they change
 
+    // AMD tuning values this context runs with, and the ones the denoiser refused so they aren't sent every frame
+    std::array<std::optional<float>, FsrRayRegenerationTuning::kCount> _appliedTuning {};
+    std::array<bool, FsrRayRegenerationTuning::kCount> _tuningRefused {};
+
     // Sits this frame out. Turns into a failure once too many frames in a row were skipped
     Status Skip(const char* reason);
+
+    // Reads AMD's default tuning values from the new context, for the menu and the log
+    void ReadTuningDefaults();
+
+    // Sends the tuning values that changed in the ini or the menu to the denoiser
+    void ApplyTuning();
 
     // Writes which inputs the game sends to the log, with their formats and the game's parameter names, so a tester's
     // log shows what's missing or unexpected. Only when the inputs change

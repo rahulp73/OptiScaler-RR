@@ -115,12 +115,29 @@ const char* FormatName(DXGI_FORMAT format)
     }
 }
 
+// A parameter that holds something other than a texture mustn't take the game down with it
+bool TryGetDesc(ID3D12Resource* resource, D3D12_RESOURCE_DESC& desc)
+{
+    __try
+    {
+        desc = resource->GetDesc();
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
 std::string DescribeTexture(ID3D12Resource* resource)
 {
     if (resource == nullptr)
         return "MISSING";
 
-    const auto desc = resource->GetDesc();
+    D3D12_RESOURCE_DESC desc {};
+    if (!TryGetDesc(resource, desc))
+        return "set, but not a texture";
+
     auto text = std::format("{}x{} {} ({})", desc.Width, desc.Height, FormatName(desc.Format),
                             static_cast<int>(desc.Format));
 
@@ -190,6 +207,8 @@ bool FsrRayRegenerationDx12::Init(ID3D12Device* device, uint32_t maxWidth, uint3
         return false;
     }
 
+    ReadTuningDefaults();
+
     _converter = std::make_unique<FSRDPreprocessor_Dx12>(device);
     if (!_converter->IsInit() || !_converter->SetMaxRenderSize(maxWidth, maxHeight))
         return false;
@@ -198,6 +217,78 @@ bool FsrRayRegenerationDx12::Init(ID3D12Device* device, uint32_t maxWidth, uint3
     _maxHeight = maxHeight;
     LOG_INFO("FSR Ray Regeneration initialized for {}x{}", maxWidth, maxHeight);
     return true;
+}
+
+void FsrRayRegenerationDx12::ReadTuningDefaults()
+{
+    using namespace FsrRayRegenerationTuning;
+
+    std::array<float, kCount> defaults {};
+    std::string text;
+
+    for (size_t i = 0; i < kCount; i++)
+    {
+        FsrDenoiserApi::QueryDefaultKeyValue query {};
+        query.header.type = FsrDenoiserApi::QueryDefaultKeyValueType;
+        query.key = kSettings[i].key;
+        query.count = 1;
+        query.data = &defaults[i];
+
+        if (const auto result = FfxApiProxy::D3D12_Query(&_context, &query.header); result != FFX_API_RETURN_OK)
+        {
+            LOG_WARN("FSR Ray Regeneration can't read AMD's default {}: {}", kSettings[i].label,
+                     FfxApiProxy::ReturnCodeToString(result));
+            return;
+        }
+
+        // The context starts out with them
+        _appliedTuning[i] = defaults[i];
+        text += std::format("{}{} {:.4f}", text.empty() ? "" : ", ", kSettings[i].label, defaults[i]);
+    }
+
+    Defaults = defaults;
+    DefaultsKnown = true;
+    LOG_INFO("FSR Ray Regeneration AMD defaults: {}", text);
+}
+
+void FsrRayRegenerationDx12::ApplyTuning()
+{
+    using namespace FsrRayRegenerationTuning;
+
+    const auto& cfg = *Config::Instance();
+
+    for (size_t i = 0; i < kCount; i++)
+    {
+        // Unset goes back to AMD's default, which is only known once it could be read
+        const auto& setting = cfg.FsrRRTuning[i];
+        std::optional<float> wanted;
+
+        if (setting.has_value())
+            wanted = setting.value();
+        else if (DefaultsKnown)
+            wanted = Defaults[i];
+
+        if (!wanted.has_value() || _appliedTuning[i] == wanted || _tuningRefused[i])
+            continue;
+
+        float value = wanted.value();
+        FsrDenoiserApi::ConfigureKeyValue configure {};
+        configure.header.type = FsrDenoiserApi::ConfigureKeyValueType;
+        configure.key = kSettings[i].key;
+        configure.count = 1;
+        configure.data = &value;
+
+        if (const auto result = FfxApiProxy::D3D12_Configure(&_context, &configure.header); result != FFX_API_RETURN_OK)
+        {
+            LOG_WARN("FSR Ray Regeneration refused {} {:.4f}: {}", kSettings[i].label, value,
+                     FfxApiProxy::ReturnCodeToString(result));
+            _tuningRefused[i] = true;
+            continue;
+        }
+
+        LOG_INFO("FSR Ray Regeneration {} set to {:.4f}", kSettings[i].label, value);
+        _appliedTuning[i] = wanted;
+    }
 }
 
 // A single odd frame (a camera cut, a loading screen, a resize) shouldn't end the denoiser for the whole session
@@ -254,9 +345,38 @@ void FsrRayRegenerationDx12::LogInputs(const NVSDK_NGX_Parameter& parameters,
     const bool hasProjection =
         parameters.Get("ViewToClipMatrix", &matrix) == NVSDK_NGX_Result_Success && matrix != nullptr;
 
-    std::string described = std::format("{}x{} {} {}", width, height, hasView, hasProjection);
+    // Other DLSS-RR inputs the game may fill. They aren't used, but show what the game hands over in this mode, like a
+    // hit distance that isn't in DLSSD.SpecularHitDistance
+    static constexpr const char* kOtherInputs[] = {
+        "RayTracingHitDistance",
+        "DLSSD.SpecularRayDirectionHitDistance",
+        "DLSSD.SpecularRayDirection",
+        "DLSSD.DiffuseHitDistance",
+        "DLSSD.DiffuseRayDirectionHitDistance",
+        "DLSSD.DiffuseRayDirection",
+        "GBuffer.SpecularMvec",
+        "MotionVectorsReflection",
+        "Position.ViewSpace",
+        "DLSSD.ReflectedAlbedo",
+        "DLSS.DisocclusionMask",
+        "DLSSD.ResponsivityMask",
+        "IsParticleMask",
+        "TransparencyMask",
+        "AnimatedTextureMask",
+        "DLSSD.ColorBeforeParticles",
+        "DLSSD.ColorBeforeTransparency",
+        "DLSSD.Alpha",
+        "DepthHighRes",
+    };
+
+    int denoiseMode = -1;
+    const bool hasDenoiseMode = parameters.Get("DLSS.Denoise.Mode", &denoiseMode) == NVSDK_NGX_Result_Success;
+
+    std::string described = std::format("{}x{} {} {} {}", width, height, hasView, hasProjection, denoiseMode);
     for (const auto& entry : entries)
         described += std::format("|{}", DescribeTexture(entry.resource));
+    for (const char* name : kOtherInputs)
+        described += std::format("|{}", DescribeTexture(GetTexture(parameters, name)));
 
     if (described == _loggedInputs)
         return;
@@ -268,6 +388,12 @@ void FsrRayRegenerationDx12::LogInputs(const NVSDK_NGX_Parameter& parameters,
 
     for (const auto& entry : entries)
         LOG_INFO("FSR Ray Regeneration input {}: {}", entry.name, DescribeTexture(entry.resource));
+
+    for (const char* name : kOtherInputs)
+        LOG_INFO("FSR Ray Regeneration other input {}: {}", name, DescribeTexture(GetTexture(parameters, name)));
+
+    if (hasDenoiseMode)
+        LOG_INFO("FSR Ray Regeneration DLSS.Denoise.Mode: {}", denoiseMode);
 
     // The game's own names, to find an input it sends under a name that isn't the one read here
     const auto* table = dynamic_cast<const NVNGX_Parameters*>(&parameters);
@@ -381,7 +507,7 @@ FsrRayRegenerationDx12::Status FsrRayRegenerationDx12::Denoise(ID3D12GraphicsCom
     XMStoreFloat4x4(&conversion.InvProjMatrix, inverseProjection);
     conversion.PrevViewMatrix = reset ? view : _previousView;
     conversion.RenderSize = { static_cast<float>(width), static_cast<float>(height), 1.0f / width, 1.0f / height };
-    conversion.FloorIsolation = 1.0f;
+    conversion.FloorIsolation = std::max(0.0f, cfg.FsrRRFloorIsolation.value_or_default());
     conversion.Flags = static_cast<uint32_t>(FSRDPreprocessor_Dx12::ConvFlags::NonGammaAlbedo);
 
     int hardwareDepth = 1;
@@ -402,6 +528,9 @@ FsrRayRegenerationDx12::Status FsrRayRegenerationDx12::Denoise(ID3D12GraphicsCom
     if (debugConversion)
         conversion.Flags |= debugView.flag;
 
+    // Tuning values changed in the ini or the menu reach the denoiser before this frame's dispatch
+    ApplyTuning();
+
     // What the denoiser is told about the camera, on the first frame and again once things have settled. Wrong
     // matrices, planes or modes show up here
     if (_frameIndex == 0 || _frameIndex == 300)
@@ -417,6 +546,16 @@ FsrRayRegenerationDx12::Status FsrRayRegenerationDx12::Denoise(ID3D12GraphicsCom
                  upscale.jitterOffset.y, camera.x, camera.y, camera.z);
         LOG_INFO("FSR Ray Regeneration view matrix: {}", MatrixText(view));
         LOG_INFO("FSR Ray Regeneration projection matrix: {}", MatrixText(projection));
+
+        std::string tuning;
+        for (size_t i = 0; i < FsrRayRegenerationTuning::kCount; i++)
+        {
+            tuning += std::format("{}{} {}", tuning.empty() ? "" : ", ", FsrRayRegenerationTuning::kSettings[i].label,
+                                  _appliedTuning[i].has_value() ? std::format("{:.4f}", _appliedTuning[i].value())
+                                                                : std::string("unknown"));
+        }
+
+        LOG_INFO("FSR Ray Regeneration floor isolation {:.2f}, tuning: {}", conversion.FloorIsolation, tuning);
     }
 
     // From here on commands are recorded, so a failure can't be skipped over

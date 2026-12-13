@@ -20,6 +20,7 @@
 #include <framegen/nvngx/Nvngx_FG.h>
 #include <upscalers/nvngx/Nvngx_RR.h>
 #include <upscalers/ffx/FsrRayRegenerationDebug.h>
+#include <upscalers/ffx/FsrRayRegenerationTuning.h>
 #include <framegen/reprojection/Reprojection_Dx12.h>
 #include <framegen/flipmeter/FlipMeterFG_Dx12.h>
 #include <framegen/flipmeter/FlipMeterFG_Vk.h>
@@ -1485,6 +1486,65 @@ static void RenderFsrRayRegenerationDebugCombo(float menuResScale)
 
     if (shown.stage != Stage::None)
         ImGui::TextDisabled("A debug view is on, set it back to Off to play.");
+}
+
+// Sharpness against noise for FSR Ray Regeneration, and AMD's own denoiser tuning values. Saved with Save Settings
+static void RenderFsrRayRegenerationTuning(float menuResScale)
+{
+    using namespace FsrRayRegenerationTuning;
+
+    auto config = Config::Instance();
+
+    float floorIsolation = config->FsrRRFloorIsolation.value_or_default();
+    ImGui::SetNextItemWidth(300.0f * menuResScale);
+    if (ImGui::SliderFloat("FSR-RR Floor Isolation", &floorIsolation, 0.0f, 3.0f, "%.2f"))
+        config->FsrRRFloorIsolation = floorIsolation;
+
+    if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("How much of the image is kept out of the denoiser.\n"
+                          "Higher keeps more of the sharp original image, with more ray tracing noise.\n"
+                          "Lower sends more through the denoiser, smoother but softer. 1.00 is the default.\n"
+                          "Ctrl + click to type a value.");
+    }
+
+    if (!ImGui::TreeNode("AMD denoiser tuning##FsrRRTuning"))
+        return;
+
+    if (!DefaultsKnown)
+    {
+        ImGui::TextDisabled("Shows up once FSR Ray Regeneration has run.");
+        ImGui::TreePop();
+        return;
+    }
+
+    for (size_t i = 0; i < kCount; i++)
+    {
+        auto& setting = config->FsrRRTuning[i];
+        float value = setting.has_value() ? setting.value() : Defaults[i];
+        const float speed = std::max(std::abs(Defaults[i]) * 0.01f, 0.001f);
+
+        ImGui::SetNextItemWidth(200.0f * menuResScale);
+        const auto label = std::format("{}##FsrRRTuning{}", kSettings[i].label, i);
+        if (ImGui::DragFloat(label.c_str(), &value, speed, 0.0f, std::numeric_limits<float>::max(), "%.4f"))
+            setting = value;
+
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("%s\nAMD's default: %.4f\nDrag to change, Ctrl + click to type a value.",
+                              kSettings[i].tooltip, Defaults[i]);
+        }
+
+        if (setting.has_value())
+        {
+            ImGui::SameLine();
+            const auto reset = std::format("Default##FsrRRTuningReset{}", i);
+            if (ImGui::SmallButton(reset.c_str()))
+                setting.reset();
+        }
+    }
+
+    ImGui::TreePop();
 }
 
 // Ray reconstruction's upscaler before the game starts it. Without a DLSSD the game checks at start whether it's
@@ -3939,7 +3999,10 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
     }
 
     if (currentFeature->GetUpscalerType() == Upscaler::FSRR)
+    {
         RenderFsrRayRegenerationDebugCombo(menuResScale);
+        RenderFsrRayRegenerationTuning(menuResScale);
+    }
 
     // Ray reconstruction's upscaler can be picked before the game starts it, shown for games that look for it
     if (!rayReconstruction && state.rrRequested && (state.api == DX12 || state.api == Vulkan) &&
