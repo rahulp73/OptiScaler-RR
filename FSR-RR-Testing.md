@@ -93,4 +93,4 @@ The other debug views from last time are not needed again.
 - **No debug view dropdown or slider:** they only appear while FSR Ray Regeneration is running. Check that Ray Reconstruction is on in the game and that `OptiScaler.ini` has `RRUpscaler=fsrr` under `[Upscalers]`.
 - **No `OptiScaler.log`:** `OptiScaler.ini` needs `LogToFile=true` and `LogLevel=2` under `[Log]`. The log is next to `OptiScaler.dll`.
 - **Game crashes:** send the log anyway. It shows how far it got.
-- **To go back to normal:** set the debug view to `0 - Off` Floor Isolation to 1.00 and Hit Distance Roughness to 0.20. To stop using Ray Regeneration, set `RRUpscaler=auto`.
+- **To go back to normal:** set the debug view to `0 - Off`, Floor Isolation to 1.00 and Hit Distance Roughness to 0.20. To stop using Ray Regeneration, set `RRUpscaler=auto`.
